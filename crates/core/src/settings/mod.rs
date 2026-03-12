@@ -296,6 +296,31 @@ impl Default for Hook {
     }
 }
 
+/// Readeck fetcher Settings.toml structure (for in-app configuration).
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct ReadeckSettings {
+    pub base_url: String,
+    pub api_token: String,
+    pub remove_archived: bool,
+}
+
+/// OPDS fetcher Settings.toml structure (for in-app configuration).
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct OpdsSettings {
+    pub catalogs: Vec<OpdsCatalog>,
+}
+
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct OpdsCatalog {
+    pub name: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct HomeSettings {

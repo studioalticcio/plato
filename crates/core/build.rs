@@ -9,6 +9,23 @@ fn main() {
         println!("cargo:rustc-link-search=target/mupdf_wrapper/Kobo");
         println!("cargo:rustc-link-search=libs");
         println!("cargo:rustc-link-lib=dylib=stdc++");
+    // Cross-compiling for Android (Boox).
+    } else if target == "aarch64-linux-android" {
+        let thirdparty = env::var("PLATO_THIRDPARTY")
+            .unwrap_or_else(|_| "thirdparty".to_string());
+        println!("cargo:rustc-link-search=target/mupdf_wrapper/Android");
+        println!("cargo:rustc-link-search={}/mupdf/build/release", thirdparty);
+        println!("cargo:rustc-link-search={}/freetype2/objs/.libs", thirdparty);
+        println!("cargo:rustc-link-search={}/harfbuzz/build/src", thirdparty);
+        println!("cargo:rustc-link-search={}/gumbo/.libs", thirdparty);
+        println!("cargo:rustc-link-search={}/jbig2dec/.libs", thirdparty);
+        println!("cargo:rustc-link-search={}/libjpeg/.libs", thirdparty);
+        println!("cargo:rustc-link-search={}/openjpeg/build/bin", thirdparty);
+        println!("cargo:rustc-link-search={}/zlib", thirdparty);
+        println!("cargo:rustc-link-search={}/bzip2", thirdparty);
+        println!("cargo:rustc-link-search={}/libpng/.libs", thirdparty);
+        println!("cargo:rustc-link-search={}/djvulibre/libdjvu/.libs", thirdparty);
+        println!("cargo:rustc-link-lib=dylib=c++");
     // Handle the Linux and macOS platforms.
     } else {
         let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();

@@ -77,7 +77,7 @@ pub const BORDER_RADIUS_LARGE: f32 = 12.0;
 
 // Big and small bar heights in pixels, at 300 DPI.
 // On the *Aura ONE*, the height is exactly `2 * sb + 10 * bb`.
-pub const SMALL_BAR_HEIGHT: f32 = 121.0;
+pub const SMALL_BAR_HEIGHT: f32 = 145.0;
 pub const BIG_BAR_HEIGHT: f32 = 163.0;
 
 pub const CLOSE_IGNITION_DELAY: Duration = Duration::from_millis(150);
@@ -434,6 +434,8 @@ pub enum ViewId {
     MarginCropper,
     TopBottomBars,
     TableOfContents,
+    HookSettingDialog,
+    HookSettingInput,
     MessageNotif(Id),
     SubMenu(u8),
 }
@@ -568,6 +570,9 @@ pub enum EntryId {
     ToggleWifi,
     Rotate(i8),
     Launch(AppCmd),
+    DownloadOpds(PathBuf, String),
+    EditHookSetting(PathBuf, String),
+    ToggleHookSetting(PathBuf, String),
     SetPenSize(i32),
     SetPenColor(Color),
     TogglePenDynamism,

@@ -8,6 +8,9 @@ pub const FT_LOAD_DEFAULT: i32 = 0;
 pub const FT_LOAD_NO_SCALE: i32 = 0x1 << 0;
 pub const FT_LOAD_NO_HINTING: i32 = 0x1 << 1;
 pub const FT_LOAD_RENDER: i32 = 0x1 << 2;
+/// Light auto-hinting: aligns stems to pixel grid vertically while preserving
+/// smooth antialiased edges. Produces sharper text than NO_HINTING at e-ink DPI.
+pub const FT_LOAD_TARGET_LIGHT: i32 = 1 << 16;
 
 pub const TT_PLATFORM_MICROSOFT: libc::c_ushort = 3;
 pub const TT_MS_ID_UNICODE_CS: libc::c_ushort = 1;

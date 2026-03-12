@@ -1580,7 +1580,7 @@ impl Font {
                     self.face
                 };
 
-                FT_Load_Glyph(face, glyph.codepoint, FT_LOAD_RENDER | FT_LOAD_NO_HINTING);
+                FT_Load_Glyph(face, glyph.codepoint, FT_LOAD_RENDER | FT_LOAD_TARGET_LIGHT);
 
                 let glyph_slot = (*face).glyph;
                 let top_left = pos + glyph.offset + pt!((*glyph_slot).bitmap_left, -(*glyph_slot).bitmap_top);

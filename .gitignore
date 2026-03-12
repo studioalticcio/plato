@@ -19,3 +19,26 @@
 /plato-*.zip
 /thirdparty/*/*
 !/thirdparty/*/*kobo*
+
+# Android build outputs
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+
+# Compiled native libraries (built from source)
+android/app/src/main/jniLibs/
+
+# Android SDK/NDK tools (download separately)
+ndk/
+platform-tools/
+platforms/
+build-tools/
+
+# Claude Code / TLDR tooling
+.claude/
+.tldr/
+.tldrignore
+
+# Debug logs
+*.plato-debug.log

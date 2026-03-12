@@ -141,6 +141,10 @@ impl Library {
                         }
                         if let Some(child) = first {
                             dirs.insert(prefix.as_ref().join(child.as_os_str()));
+                            // Without a query, only list direct children (like filesystem mode).
+                            if query.is_none() {
+                                continue;
+                            }
                         }
                         if skip_files {
                             continue;

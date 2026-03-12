@@ -1,0 +1,27 @@
+[package]
+authors = ["Bastien Dejean <nihilhill@gmail.com>"]
+name = "opds-fetcher"
+version = "0.9.45"
+edition = "2021"
+
+[[bin]]
+name = "opds_fetcher"
+path = "src/main.rs"
+
+[dependencies]
+plato-core = { path = "../core" }
+signal-hook = "0.4.1"
+quick-xml = "0.37"
+
+[dependencies.reqwest]
+version = "0.13.1"
+features = ["blocking", "rustls-no-provider"]
+default-features = false
+
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["ring", "logging", "std", "tls12"]
+
+[dependencies.webpki-roots]
+version = "0.26"

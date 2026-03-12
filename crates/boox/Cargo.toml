@@ -1,0 +1,32 @@
+[package]
+authors = ["Bastien Dejean <nihilhill@gmail.com>"]
+name = "plato-boox"
+version = "0.9.45"
+edition = "2021"
+
+# On Android: build as a shared library (.so) for NativeActivity to load.
+# On desktop: build as a binary for development/testing.
+[lib]
+name = "plato_boox"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "plato-boox"
+path = "src/main.rs"
+
+[dependencies]
+plato-core = { path = "../core" }
+log = "0.4"
+libc = "0.2"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+env_logger = "0.11"
+
+# Android-specific dependencies — only used when targeting Android.
+# For host-target compilation (development/testing), these are optional.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk = "0.9"
+android_logger = "0.14"
+android-activity = { version = "0.6", features = ["native-activity"] }

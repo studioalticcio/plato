@@ -1,7 +1,8 @@
 use std::sync::mpsc;
 use chrono::Local;
 use crate::device::CURRENT_DEVICE;
-use crate::settings::{ButtonScheme, RotationLock};
+use crate::settings::{ButtonScheme, RotationLock, ReadeckSettings, OpdsSettings};
+use crate::helpers::load_toml;
 use crate::framebuffer::UpdateMode;
 use crate::geom::{Point, Rectangle};
 use super::{View, RenderQueue, RenderData, ViewId, AppCmd, EntryId, EntryKind};
@@ -81,10 +82,6 @@ pub fn toggle_main_menu(view: &mut dyn View, rect: Rectangle, enable: Option<boo
 
         let apps = vec![EntryKind::Command("Dictionary".to_string(),
                                            EntryId::Launch(AppCmd::Dictionary { query: "".to_string(), language: "".to_string() })),
-                        EntryKind::Command("Calculator".to_string(),
-                                           EntryId::Launch(AppCmd::Calculator)),
-                        EntryKind::Command("Sketch".to_string(),
-                                           EntryId::Launch(AppCmd::Sketch)),
                         EntryKind::Separator,
                         EntryKind::Command("Touch Events".to_string(),
                                            EntryId::Launch(AppCmd::TouchEvents)),
@@ -108,6 +105,106 @@ pub fn toggle_main_menu(view: &mut dyn View, rect: Rectangle, enable: Option<boo
                                EntryKind::Separator,
                                EntryKind::SubMenu("Applications".to_string(), apps),
                                EntryKind::Separator];
+
+        // Add hook directories (Readeck, OPDS, etc.) with config submenus
+        let selected_library = context.settings.selected_library;
+        for hook in &context.settings.libraries[selected_library].hooks {
+            let full_path = context.library.home.join(&hook.path);
+            let hook_name = hook.path.to_string_lossy().to_string();
+            let settings_path = full_path.join("Settings.toml");
+
+            let sub_entries = match hook_name.as_str() {
+                "Articles" => {
+                    let rs = load_toml::<ReadeckSettings, _>(&settings_path)
+                        .unwrap_or_default();
+                    let url_display = if rs.base_url.is_empty() {
+                        "(not set)".to_string()
+                    } else {
+                        rs.base_url.clone()
+                    };
+                    let token_display = if rs.api_token.is_empty() {
+                        "(not set)".to_string()
+                    } else {
+                        format!("{}...", &rs.api_token[..rs.api_token.len().min(8)])
+                    };
+                    vec![
+                        EntryKind::Command(
+                            format!("URL: {}", url_display),
+                            EntryId::EditHookSetting(settings_path.clone(), "base-url".to_string()),
+                        ),
+                        EntryKind::Command(
+                            format!("Token: {}", token_display),
+                            EntryId::EditHookSetting(settings_path.clone(), "api-token".to_string()),
+                        ),
+                        EntryKind::CheckBox(
+                            "Remove Archived".to_string(),
+                            EntryId::ToggleHookSetting(settings_path.clone(), "remove-archived".to_string()),
+                            rs.remove_archived,
+                        ),
+                        EntryKind::Separator,
+                        EntryKind::Command(
+                            "Sync Now".to_string(),
+                            EntryId::SelectDirectory(full_path.clone()),
+                        ),
+                    ]
+                },
+                "OPDS" => {
+                    let os = load_toml::<OpdsSettings, _>(&settings_path)
+                        .unwrap_or_default();
+                    let mut items = Vec::new();
+                    for (i, cat) in os.catalogs.iter().enumerate() {
+                        let label = if cat.name.is_empty() {
+                            format!("Catalog {}", i + 1)
+                        } else {
+                            cat.name.clone()
+                        };
+                        let url_short = if cat.url.is_empty() {
+                            "(no URL)".to_string()
+                        } else if cat.url.len() > 30 {
+                            format!("{}...", &cat.url[..30])
+                        } else {
+                            cat.url.clone()
+                        };
+                        // Each catalog gets a submenu with name + URL editing
+                        let cat_entries = vec![
+                            EntryKind::Command(
+                                format!("Name: {}", label),
+                                EntryId::EditHookSetting(settings_path.clone(), format!("catalog-{}-name", i)),
+                            ),
+                            EntryKind::Command(
+                                format!("URL: {}", url_short),
+                                EntryId::EditHookSetting(settings_path.clone(), format!("catalog-{}-url", i)),
+                            ),
+                        ];
+                        items.push(EntryKind::SubMenu(label, cat_entries));
+                    }
+                    // "Add catalog" entry
+                    items.push(EntryKind::Command(
+                        "Add Catalog...".to_string(),
+                        EntryId::EditHookSetting(settings_path.clone(), "new-catalog-url".to_string()),
+                    ));
+                    items.push(EntryKind::Separator);
+                    items.push(EntryKind::Command(
+                        "Sync Now".to_string(),
+                        EntryId::SelectDirectory(full_path.clone()),
+                    ));
+                    items
+                },
+                _ => {
+                    // Generic hook: just a "Sync" entry
+                    vec![EntryKind::Command(
+                        "Open".to_string(),
+                        EntryId::SelectDirectory(full_path.clone()),
+                    )]
+                },
+            };
+
+            entries.push(EntryKind::SubMenu(hook_name, sub_entries));
+        }
+        let has_hooks = !context.settings.libraries[selected_library].hooks.is_empty();
+        if has_hooks {
+            entries.push(EntryKind::Separator);
+        }
 
         entries.push(EntryKind::Command("Reboot".to_string(), EntryId::Reboot));
         entries.push(EntryKind::Command("Quit".to_string(), EntryId::Quit));

@@ -6,6 +6,7 @@ mod image;
 mod transform;
 mod kobo1;
 mod kobo2;
+pub mod boox;
 
 use anyhow::Error;
 use crate::geom::{Point, Rectangle, surface_area, nearest_segment_point, lerp};
@@ -14,6 +15,7 @@ use crate::color::{Color, BLACK, WHITE};
 
 pub use self::kobo1::KoboFramebuffer1;
 pub use self::kobo2::KoboFramebuffer2;
+pub use self::boox::BooxFramebuffer;
 pub use self::image::Pixmap;
 
 #[derive(Debug, Copy, Clone)]
@@ -78,6 +80,10 @@ pub trait Framebuffer {
         let rect = self.rect();
         self.draw_rectangle(&rect, color);
     }
+
+    /// Update the underlying native window pointer (Android only, after EAC window recreation).
+    fn update_bridge_window(&mut self, _window_ptr: *mut libc::c_void) {}
+
 
     fn draw_rectangle(&mut self, rect: &Rectangle, color: Color) {
         for y in rect.min.y..rect.max.y {

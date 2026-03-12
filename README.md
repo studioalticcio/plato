@@ -4,6 +4,36 @@
 
 Documentation: [GUIDE](doc/GUIDE.md), [MANUAL](doc/MANUAL.md) and [BUILD](doc/BUILD.md).
 
+## Android / Boox Port
+
+This fork adds Android support, targeting Boox e-ink devices (tested on Note Air 3 BW, 1404x1872 @ 227 PPI). Built with [Claude Code](https://claude.ai/claude-code).
+
+**What's added:**
+- Native Android app (`android/`) with direct e-ink control via Boox firmware APIs
+- OPDS catalog browser — browse feeds, tap to download books
+- [Readeck](https://readeck.org) article fetcher — sync articles as EPUBs
+- Boox-specific framebuffer, frontlight, and battery backends
+- EPD refresh with REAGL waveform, automatic GC interval, and burst detection to reduce flicker
+
+**Building for Android:**
+```bash
+# Set up NDK
+export ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/<version>
+
+# Build Rust
+cargo ndk --platform 30 --target arm64-v8a build -p plato-boox -p opds-fetcher -p readeck-fetcher --target aarch64-linux-android
+
+# Copy native libs
+cp target/aarch64-linux-android/debug/libplato_boox.so android/app/src/main/jniLibs/arm64-v8a/
+cp target/aarch64-linux-android/debug/opds_fetcher android/app/src/main/jniLibs/arm64-v8a/libopds_fetcher.so
+cp target/aarch64-linux-android/debug/readeck_fetcher android/app/src/main/jniLibs/arm64-v8a/libreadeck_fetcher.so
+
+# Build APK
+cd android && ./gradlew assembleDebug
+```
+
+Third-party native libraries (MuPDF, HarfBuzz, FreeType, etc.) must be cross-compiled for `aarch64-linux-android` and placed in `android/app/src/main/jniLibs/arm64-v8a/`. See `thirdparty/build-android.sh`.
+
 ## Supported firmwares
 
 Any 4.*X*.*Y* firmware, with *X* ≥ 6, will do.

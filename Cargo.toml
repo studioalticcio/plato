@@ -4,8 +4,11 @@ members = [
   "crates/core",
   "crates/plato",
   "crates/emulator",
+  "crates/boox",
   "crates/importer",
   "crates/fetcher",
+  "crates/readeck-fetcher",
+  "crates/opds-fetcher",
 ]
 
 [profile.release-minsized]

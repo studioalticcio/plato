@@ -24,7 +24,8 @@ use crate::metadata::{Info, Metadata, SortMethod, BookQuery, SimpleStatus, sort}
 use crate::view::{View, Event, Hub, Bus, RenderQueue, RenderData};
 use crate::view::{Id, ID_FEEDER, ViewId, EntryId, EntryKind};
 use crate::view::{SMALL_BAR_HEIGHT, BIG_BAR_HEIGHT, THICKNESS_MEDIUM};
-use crate::settings::{Hook, LibraryMode, FirstColumn, SecondColumn};
+use crate::settings::{Hook, LibraryMode, FirstColumn, SecondColumn, ReadeckSettings, OpdsSettings, OpdsCatalog};
+use crate::helpers::{load_toml, save_toml};
 use crate::view::common::{toggle_main_menu, toggle_battery_menu, toggle_clock_menu};
 use crate::view::common::{locate, rlocate, locate_by_id};
 use crate::view::filler::Filler;
@@ -66,6 +67,7 @@ pub struct Home {
     current_directory: PathBuf,
     target_document: Option<PathBuf>,
     background_fetchers: FxHashMap<u32, Fetcher>,
+    hook_setting_edit: Option<(PathBuf, String)>,
 }
 
 #[derive(Debug)]
@@ -76,6 +78,21 @@ struct Fetcher {
     sort_method: Option<SortMethod>,
     first_column: Option<FirstColumn>,
     second_column: Option<SecondColumn>,
+}
+
+/// Inject hook directories into `dirs` so they always appear in the navigation bar.
+fn inject_hook_dirs(dirs: &mut std::collections::BTreeSet<PathBuf>, current_dir: &Path, context: &Context) {
+    let selected_library = context.settings.selected_library;
+    let hook_dirs: std::collections::BTreeSet<PathBuf> = context.settings.libraries[selected_library].hooks
+        .iter().map(|hook| context.library.home.join(&hook.path)).collect();
+    if current_dir == context.library.home {
+        // At root: show "Books" (home) + hook directories only, hide unrelated folders.
+        dirs.retain(|d| hook_dirs.contains(d));
+        dirs.insert(context.library.home.clone());
+        for d in &hook_dirs {
+            dirs.insert(d.clone());
+        }
+    }
 }
 
 impl Home {
@@ -98,7 +115,8 @@ impl Home {
 
         context.library.sort(sort_method, reverse_order);
 
-        let (visible_books, dirs) = context.library.list(&current_directory, None, false);
+        let (visible_books, mut dirs) = context.library.list(&current_directory, None, false);
+        inject_hook_dirs(&mut dirs, &current_directory, context);
         let count = visible_books.len();
         let current_page = 0;
         let mut shelf_index = 2;
@@ -203,6 +221,7 @@ impl Home {
             current_directory,
             target_document: None,
             background_fetchers: FxHashMap::default(),
+            hook_setting_edit: None,
         })
     }
 
@@ -215,15 +234,17 @@ impl Home {
         self.terminate_fetchers(&old_path, true, hub, context);
 
         let selected_library = context.settings.selected_library;
-        for hook in &context.settings.libraries[selected_library].hooks {
-            if context.library.home.join(&hook.path) == path {
-                self.insert_fetcher(hook, hub, context);
-            }
+        let matching_hooks: Vec<_> = context.settings.libraries[selected_library].hooks
+            .iter().filter(|hook| context.library.home.join(&hook.path) == path)
+            .cloned().collect();
+        for hook in &matching_hooks {
+            self.insert_fetcher(hook, hub, rq, context);
         }
 
-        let (files, dirs) = context.library.list(&self.current_directory,
-                                                 self.query.as_ref(),
-                                                 false);
+        let (files, mut dirs) = context.library.list(&self.current_directory,
+                                                     self.query.as_ref(),
+                                                     false);
+        inject_hook_dirs(&mut dirs, &self.current_directory, context);
         self.visible_books = files;
         self.current_page = 0;
 
@@ -259,7 +280,10 @@ impl Home {
     }
 
     fn toggle_select_directory(&mut self, path: &Path, hub: &Hub, rq: &mut RenderQueue, context: &mut Context) {
-        if self.current_directory.starts_with(path) {
+        // Tapping the library home ("Books") always navigates to root.
+        if path == context.library.home {
+            self.select_directory(path, hub, rq, context);
+        } else if self.current_directory.starts_with(path) {
             if let Some(parent) = path.parent() {
                 self.select_directory(parent, hub, rq, context);
             }
@@ -634,7 +658,8 @@ impl Home {
                                                        sp_rect.min.y],
                                                  self.rect.max.y - small_height - big_height - small_thickness,
                                                  context.settings.home.max_levels);
-            let (_, dirs) = context.library.list(&self.current_directory, None, true);
+            let (_, mut dirs) = context.library.list(&self.current_directory, None, true);
+            inject_hook_dirs(&mut dirs, &self.current_directory, context);
             nav_bar.set_path(&self.current_directory, &dirs, rq, context);
             self.children.insert(sep_index+1, Box::new(nav_bar) as Box<dyn View>);
 
@@ -903,6 +928,27 @@ impl Home {
 
             let mut entries = Vec::new();
 
+            // OPDS stub: offer download option
+            // Check identifier first; fall back to reading OPDS_DOWNLOAD from file content
+            let opds_info = if info.identifier.starts_with("opds:") {
+                Some(info.identifier.clone())
+            } else if info.file.kind == "txt" {
+                let abs_path = context.library.home.join(path);
+                fs::read_to_string(&abs_path).ok()
+                    .and_then(|content| {
+                        content.lines()
+                            .find(|l| l.starts_with("OPDS_DOWNLOAD:"))
+                            .map(|l| format!("opds:{}", l.trim_start_matches("OPDS_DOWNLOAD:")))
+                    })
+            } else {
+                None
+            };
+            if let Some(opds_id) = opds_info {
+                entries.push(EntryKind::Command("Download".to_string(),
+                                                EntryId::DownloadOpds(path.clone(), opds_id)));
+                entries.push(EntryKind::Separator);
+            }
+
             if let Some(parent) = path.parent() {
                 entries.push(EntryKind::Command("Select Parent".to_string(),
                                                 EntryId::SelectDirectory(context.library.home.join(parent))));
@@ -1098,6 +1144,116 @@ impl Home {
         Ok(())
     }
 
+    fn load_hook_setting_value(&self, settings_path: &Path, field_name: &str) -> String {
+        // Determine if this is a Readeck or OPDS settings file based on parent dir
+        let parent_name = settings_path.parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+
+        match parent_name {
+            "Articles" => {
+                let rs = load_toml::<ReadeckSettings, _>(settings_path).unwrap_or_default();
+                match field_name {
+                    "base-url" => rs.base_url,
+                    "api-token" => rs.api_token,
+                    _ => String::new(),
+                }
+            },
+            "OPDS" => {
+                let os = load_toml::<OpdsSettings, _>(settings_path).unwrap_or_default();
+                if field_name == "new-catalog-url" {
+                    return String::new();
+                }
+                // Parse "catalog-N-url" or "catalog-N-name" pattern
+                if let Some(rest) = field_name.strip_prefix("catalog-") {
+                    if let Some(idx_str) = rest.strip_suffix("-url") {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            return os.catalogs.get(idx).map(|c| c.url.clone()).unwrap_or_default();
+                        }
+                    } else if let Some(idx_str) = rest.strip_suffix("-name") {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            return os.catalogs.get(idx).map(|c| c.name.clone()).unwrap_or_default();
+                        }
+                    }
+                }
+                String::new()
+            },
+            _ => String::new(),
+        }
+    }
+
+    fn save_hook_setting_value(&self, settings_path: &Path, field_name: &str, value: &str) -> Result<(), Error> {
+        let parent_name = settings_path.parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+
+        // Ensure parent directory exists
+        if let Some(parent) = settings_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        match parent_name {
+            "Articles" => {
+                let mut rs = load_toml::<ReadeckSettings, _>(settings_path).unwrap_or_default();
+                match field_name {
+                    "base-url" => rs.base_url = value.to_string(),
+                    "api-token" => rs.api_token = value.to_string(),
+                    _ => {},
+                }
+                save_toml(&rs, settings_path)?;
+            },
+            "OPDS" => {
+                let mut os = load_toml::<OpdsSettings, _>(settings_path).unwrap_or_default();
+                if field_name == "new-catalog-url" {
+                    // Add a new catalog
+                    let name = format!("Catalog {}", os.catalogs.len() + 1);
+                    os.catalogs.push(OpdsCatalog {
+                        name,
+                        url: value.to_string(),
+                        ..OpdsCatalog::default()
+                    });
+                } else if let Some(rest) = field_name.strip_prefix("catalog-") {
+                    if let Some(idx_str) = rest.strip_suffix("-url") {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            if let Some(cat) = os.catalogs.get_mut(idx) {
+                                cat.url = value.to_string();
+                            }
+                        }
+                    } else if let Some(idx_str) = rest.strip_suffix("-name") {
+                        if let Ok(idx) = idx_str.parse::<usize>() {
+                            if let Some(cat) = os.catalogs.get_mut(idx) {
+                                cat.name = value.to_string();
+                            }
+                        }
+                    }
+                }
+                save_toml(&os, settings_path)?;
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+
+    fn toggle_hook_bool_setting(&self, settings_path: &Path, field_name: &str) -> Result<bool, Error> {
+        // Ensure parent directory exists
+        if let Some(parent) = settings_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut rs = load_toml::<ReadeckSettings, _>(settings_path).unwrap_or_default();
+        let new_val = match field_name {
+            "remove-archived" => {
+                rs.remove_archived = !rs.remove_archived;
+                rs.remove_archived
+            },
+            _ => false,
+        };
+        save_toml(&rs, settings_path)?;
+        Ok(new_val)
+    }
+
     fn remove(&mut self, path: &Path, hub: &Hub, rq: &mut RenderQueue, context: &mut Context) -> Result<(), Error> {
         let full_path = context.library.home.join(path);
         if full_path.exists() {
@@ -1281,11 +1437,15 @@ impl Home {
         });
     }
 
-    fn insert_fetcher(&mut self, hook: &Hook, hub: &Hub, context: &Context) {
+    fn insert_fetcher(&mut self, hook: &Hook, hub: &Hub, rq: &mut RenderQueue, context: &mut Context) {
         let library_path = &context.library.home;
         let save_path = context.library.home.join(&hook.path);
+        let hook_name = hook.path.to_string_lossy().to_string();
         match self.spawn_child(library_path, &save_path, &hook.program, context.settings.wifi, context.online, hub) {
             Ok(process) => {
+                let msg = format!("Syncing {}…", hook_name);
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
                 let mut sort_method = hook.sort_method;
                 let mut first_column = hook.first_column;
                 let mut second_column = hook.second_column;
@@ -1303,7 +1463,120 @@ impl Home {
                                                 Fetcher { path: hook.path.clone(), full_path: save_path, process,
                                                           sort_method, first_column, second_column });
             },
-            Err(e) => eprintln!("Can't spawn child: {:#}.", e),
+            Err(e) => {
+                let msg = format!("Sync {} failed: {}", hook_name, e);
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+            },
+        }
+    }
+
+    fn download_opds(&mut self, stub_path: &Path, identifier: &str, hub: &Hub, rq: &mut RenderQueue, context: &mut Context) {
+        // identifier format: "opds:{ext}|{url}"
+        let payload = identifier.strip_prefix("opds:").unwrap_or("");
+        let (ext, url) = match payload.split_once('|') {
+            Some(pair) => pair,
+            None => {
+                let msg = "Invalid OPDS download info.".to_string();
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+                return;
+            }
+        };
+
+        // Find the OPDS hook to get the program path
+        let selected_library = context.settings.selected_library;
+        let opds_hook = context.settings.libraries[selected_library].hooks
+            .iter()
+            .find(|hook| stub_path.starts_with(&hook.path));
+
+        let (program, save_path) = match opds_hook {
+            Some(hook) => (hook.program.clone(), context.library.home.join(&hook.path)),
+            None => {
+                let msg = "No OPDS hook found.".to_string();
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+                return;
+            }
+        };
+
+        let library_path = context.library.home.clone();
+
+        // Spawn: opds_fetcher --download <library_path> <save_path> <url> <ext> <stub_rel_path>
+        let prog_path = match program.canonicalize() {
+            Ok(p) => p,
+            Err(e) => {
+                let msg = format!("Can't find OPDS fetcher: {}", e);
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+                return;
+            }
+        };
+
+        let prog_dir = prog_path.parent().unwrap_or_else(|| Path::new(""));
+        let result = Command::new(&prog_path)
+            .current_dir(prog_dir)
+            .arg("--download")
+            .arg(&library_path)
+            .arg(&save_path)
+            .arg(url)
+            .arg(ext)
+            .arg(stub_path.to_string_lossy().as_ref())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn();
+
+        match result {
+            Ok(mut process) => {
+                let msg = "Downloading…".to_string();
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+
+                let stdout = process.stdout.take().unwrap();
+                let id = process.id();
+                let hub2 = hub.clone();
+                thread::spawn(move || {
+                    let reader = BufReader::new(stdout);
+                    for line_res in reader.lines() {
+                        if let Ok(line) = line_res {
+                            if let Ok(event) = serde_json::from_str::<JsonValue>(&line) {
+                                match event.get("type").and_then(JsonValue::as_str) {
+                                    Some("notify") => {
+                                        if let Some(msg) = event.get("message").and_then(JsonValue::as_str) {
+                                            hub2.send(Event::Notify(msg.to_string())).ok();
+                                        }
+                                    },
+                                    Some("addDocument") => {
+                                        if let Some(info) = event.get("info")
+                                            .map(ToString::to_string)
+                                            .and_then(|v| serde_json::from_str(&v).ok()) {
+                                            hub2.send(Event::FetcherAddDocument(id, Box::new(info))).ok();
+                                        }
+                                    },
+                                    Some("removeDocument") => {
+                                        if let Some(path) = event.get("path").and_then(JsonValue::as_str) {
+                                            hub2.send(Event::FetcherRemoveDocument(id, PathBuf::from(path))).ok();
+                                        }
+                                    },
+                                    _ => (),
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    hub2.send(Event::CheckFetcher(id)).ok();
+                });
+
+                self.background_fetchers.insert(process.id(),
+                    Fetcher { path: PathBuf::from("OPDS Download"), full_path: save_path, process,
+                              sort_method: None, first_column: None, second_column: None });
+            },
+            Err(e) => {
+                let msg = format!("Download failed: {}", e);
+                let notif = Notification::new(msg, hub, rq, context);
+                self.children.push(Box::new(notif) as Box<dyn View>);
+            }
         }
     }
 
@@ -1615,6 +1888,79 @@ impl View for Home {
                 }
                 true
             },
+            Event::Select(EntryId::EditHookSetting(ref settings_path, ref field_name)) => {
+                let label = match field_name.as_str() {
+                    "base-url" => "Readeck URL",
+                    "api-token" => "API Token",
+                    "new-catalog-url" => "Catalog URL",
+                    s if s.starts_with("catalog-") && s.ends_with("-url") => "Catalog URL",
+                    s if s.starts_with("catalog-") && s.ends_with("-name") => "Catalog Name",
+                    _ => "Value",
+                };
+                // Load current value to pre-fill
+                let current_value = self.load_hook_setting_value(settings_path, field_name);
+                self.hook_setting_edit = Some((settings_path.clone(), field_name.clone()));
+                // Close any existing dialog
+                if let Some(index) = locate_by_id(self, ViewId::HookSettingDialog) {
+                    rq.add(RenderData::expose(*self.child(index).rect(), UpdateMode::Gui));
+                    self.children.remove(index);
+                }
+                let mut dialog = NamedInput::new(label.to_string(),
+                    ViewId::HookSettingDialog,
+                    ViewId::HookSettingInput,
+                    24, context);
+                if !current_value.is_empty() {
+                    dialog.set_text(&current_value, rq, context);
+                }
+                rq.add(RenderData::new(dialog.id(), *dialog.rect(), UpdateMode::Gui));
+                hub.send(Event::Focus(Some(ViewId::HookSettingInput))).ok();
+                self.children.push(Box::new(dialog) as Box<dyn View>);
+                true
+            },
+            Event::Submit(ViewId::HookSettingInput, ref text) => {
+                if let Some((ref settings_path, ref field_name)) = self.hook_setting_edit.take() {
+                    match self.save_hook_setting_value(settings_path, field_name, text) {
+                        Ok(()) => {
+                            let msg = format!("Saved {}.", field_name);
+                            let notif = Notification::new(msg, hub, rq, context);
+                            self.children.push(Box::new(notif) as Box<dyn View>);
+                        }
+                        Err(e) => {
+                            let msg = format!("Can't save: {:#}", e);
+                            let notif = Notification::new(msg, hub, rq, context);
+                            self.children.push(Box::new(notif) as Box<dyn View>);
+                        }
+                    }
+                }
+                self.toggle_keyboard(false, true, None, hub, rq, context);
+                true
+            },
+            Event::Close(ViewId::HookSettingDialog) => {
+                if let Some(index) = locate_by_id(self, ViewId::HookSettingDialog) {
+                    rq.add(RenderData::expose(*self.child(index).rect(), UpdateMode::Gui));
+                    self.children.remove(index);
+                    if let Some(ViewId::HookSettingInput) = self.focus {
+                        self.toggle_keyboard(false, true, Some(ViewId::HookSettingInput), hub, rq, context);
+                    }
+                }
+                self.hook_setting_edit = None;
+                true
+            },
+            Event::Select(EntryId::ToggleHookSetting(ref settings_path, ref field_name)) => {
+                match self.toggle_hook_bool_setting(settings_path, field_name) {
+                    Ok(new_val) => {
+                        let msg = format!("{}: {}", field_name, if new_val { "on" } else { "off" });
+                        let notif = Notification::new(msg, hub, rq, context);
+                        self.children.push(Box::new(notif) as Box<dyn View>);
+                    }
+                    Err(e) => {
+                        let msg = format!("Can't toggle: {:#}", e);
+                        let notif = Notification::new(msg, hub, rq, context);
+                        self.children.push(Box::new(notif) as Box<dyn View>);
+                    }
+                }
+                true
+            },
             Event::NavigationBarResized(_) => {
                 self.adjust_shelf_top_edge();
                 self.update_shelf(true, hub, rq, context);
@@ -1664,6 +2010,10 @@ impl View for Home {
             Event::ToggleSelectDirectory(ref path) |
             Event::Select(EntryId::ToggleSelectDirectory(ref path)) => {
                 self.toggle_select_directory(path, hub, rq, context);
+                true
+            },
+            Event::Select(EntryId::DownloadOpds(ref stub_path, ref identifier)) => {
+                self.download_opds(stub_path, identifier, hub, rq, context);
                 true
             },
             Event::Select(EntryId::SearchAuthor(ref author)) => {
@@ -1737,12 +2087,15 @@ impl View for Home {
             },
             Event::CheckFetcher(id) => {
                 if let Some(fetcher) = self.background_fetchers.get_mut(&id) {
+                    let hook_name = fetcher.path.to_string_lossy().to_string();
                     if let Ok(exit_status) = fetcher.process.wait() {
-                        if !exit_status.success() {
-                            let msg = format!("{}: abnormal process termination.", fetcher.path.display());
-                            let notif = Notification::new(msg, hub, rq, context);
-                            self.children.push(Box::new(notif) as Box<dyn View>);
-                        }
+                        let msg = if exit_status.success() {
+                            format!("{} sync complete.", hook_name)
+                        } else {
+                            format!("{}: sync failed (exit {}).", hook_name, exit_status)
+                        };
+                        let notif = Notification::new(msg, hub, rq, context);
+                        self.children.push(Box::new(notif) as Box<dyn View>);
                     }
                 }
                 true
@@ -1757,6 +2110,15 @@ impl View for Home {
             Event::Reseed => {
                 self.reseed(hub, rq, context);
                 true
+            },
+            Event::Back => {
+                if self.current_directory != context.library.home {
+                    let home = context.library.home.clone();
+                    self.select_directory(&home, hub, rq, context);
+                    true
+                } else {
+                    false
+                }
             },
             _ => false,
         }
@@ -1805,7 +2167,8 @@ impl View for Home {
         if context.settings.home.navigation_bar {
             let count = if self.children[self.shelf_index+2].is::<SearchBar>() { 2 } else { 1 };
             let nav_bar = self.children[index].as_mut().downcast_mut::<NavigationBar>().unwrap();
-            let (_, dirs) = context.library.list(&self.current_directory, None, true);
+            let (_, mut dirs) = context.library.list(&self.current_directory, None, true);
+            inject_hook_dirs(&mut dirs, &self.current_directory, context);
             nav_bar.clear();
             nav_bar.resize(rect![rect.min.x, shelf_min_y,
                                  rect.max.x, shelf_min_y + small_height - thickness],

@@ -1,10 +1,12 @@
 mod kobo;
 mod fake;
+pub mod boox;
 
 use anyhow::Error;
 
 pub use self::kobo::KoboBattery;
 pub use self::fake::FakeBattery;
+pub use self::boox::BooxBattery;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum Status {

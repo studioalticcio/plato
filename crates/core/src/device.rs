@@ -3,6 +3,22 @@ use std::fmt;
 use lazy_static::lazy_static;
 use crate::input::TouchProto;
 
+/// Read an Android system property via the NDK's __system_property_get.
+#[cfg(target_os = "android")]
+fn android_system_property(name: &str) -> String {
+    use std::ffi::CString;
+    extern "C" {
+        fn __system_property_get(name: *const libc::c_char, value: *mut libc::c_char) -> libc::c_int;
+    }
+    let c_name = CString::new(name).unwrap();
+    let mut buf = [0u8; 92]; // PROP_VALUE_MAX = 92
+    unsafe {
+        __system_property_get(c_name.as_ptr(), buf.as_mut_ptr() as *mut libc::c_char);
+    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..len]).to_string()
+}
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum Model {
     LibraColour,
@@ -33,6 +49,8 @@ pub enum Model {
     Glo,
     TouchC,
     TouchAB,
+    // Boox devices
+    BooxNoteAir3BW,
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -72,6 +90,7 @@ impl fmt::Display for Model {
             Model::Glo           => write!(f, "Glo"),
             Model::TouchC        => write!(f, "Touch C"),
             Model::TouchAB       => write!(f, "Touch A/B"),
+            Model::BooxNoteAir3BW => write!(f, "Boox Note Air 3 BW"),
         }
     }
 }
@@ -226,6 +245,14 @@ impl Device {
                 dims: (1264, 1680),
                 dpi: 300,
             },
+            // Boox devices — detected via PRODUCT=boox_noteair3bw
+            // or via Android system property ro.product.model
+            "boox_noteair3bw" | "NoteAir3" => Device {
+                model: Model::BooxNoteAir3BW,
+                proto: TouchProto::MultiA,
+                dims: (1404, 1872),
+                dpi: 227,
+            },
             _ => Device {
                 model: if model_number == "320" { Model::TouchC } else { Model::TouchAB },
                 proto: TouchProto::Single,
@@ -254,7 +281,8 @@ impl Device {
             Model::Elipsa2E |
             Model::ClaraBW |
             Model::ClaraColour |
-            Model::LibraColour => FrontlightKind::Premixed,
+            Model::LibraColour |
+            Model::BooxNoteAir3BW => FrontlightKind::Premixed,
             Model::AuraONE |
             Model::AuraONELimEd |
             Model::AuraH2OEd2V1 |
@@ -311,6 +339,8 @@ impl Device {
 
     pub fn mark(&self) -> u8 {
         match self.model {
+            // Boox devices use a distinct mark (100+) to avoid collision with Kobo marks
+            Model::BooxNoteAir3BW => 100,
             Model::LibraColour => 13,
             Model::ClaraBW |
             Model::ClaraColour => 12,
@@ -430,6 +460,21 @@ lazy_static! {
     pub static ref CURRENT_DEVICE: Device = {
         let product = env::var("PRODUCT").unwrap_or_default();
         let model_number = env::var("MODEL_NUMBER").unwrap_or_default();
+
+        // On Boox/Android, PRODUCT may not be set. Use __system_property_get
+        // which is available to all Android processes (unlike /system/build.prop).
+        let product = if product.is_empty() {
+            #[cfg(target_os = "android")]
+            {
+                android_system_property("ro.product.model")
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                String::new()
+            }
+        } else {
+            product
+        };
 
         Device::new(&product, &model_number)
     };
