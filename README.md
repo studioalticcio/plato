@@ -6,10 +6,10 @@ Documentation: [GUIDE](doc/GUIDE.md), [MANUAL](doc/MANUAL.md) and [BUILD](doc/BU
 
 ## Android / Boox Port
 
-This fork adds Android support, targeting Boox e-ink devices (tested on Note Air 3 BW, 1404x1872 @ 227 PPI). Built with [Claude Code](https://claude.ai/claude-code).
+This fork adds Android support, targeting Boox e-ink devices (tested on Note Air 3 BW, 1404x1872 @ 227 PPI). Built with [Claude Code](https://claude.com/claude-code).
 
 **What's added:**
-- Native Android app (`android/`) with direct e-ink control via Boox firmware APIs
+- Native Android app (`android/`) with direct e-ink control via Boox firmware APIs (called by reflection; the proprietary Onyx SDK is not bundled or required)
 - OPDS catalog browser — browse feeds, tap to download books
 - [Readeck](https://readeck.org) article fetcher — sync articles as EPUBs
 - Boox-specific framebuffer, frontlight, and battery backends
@@ -64,7 +64,7 @@ Any 4.*X*.*Y* firmware, with *X* ≥ 6, will do.
 
 ## Supported formats
 
-- PDF, CBZ, FB2, MOBI, XPS and TXT via [MuPDF](https://mupdf.com/index.html).
+- PDF, CBZ, FB2, MOBI, XPS and TXT via [MuPDF](https://mupdf.com/).
 - ePUB through a built-in renderer.
 - DJVU via [DjVuLibre](http://djvu.sourceforge.net/index.html).
 
